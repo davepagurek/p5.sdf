@@ -403,7 +403,17 @@ function sdf(p5, fn) {
 
   const toRgba = (sketch, value) => {
     const result = node(value);
-    return result.typeInfo().dimension === 3 ? sketch.vec4(result, 1.0) : result;
+    const { dimension } = result.typeInfo();
+    if (dimension === 1) {
+      return sketch.vec4(result, result, result, 1.0);
+    }
+    if (dimension === 3) {
+      return sketch.vec4(result, 1.0);
+    }
+    if (dimension !== 4) {
+      throw new Error('A fill function must return a gray number, a vec3 or a vec4');
+    }
+    return result;
   };
 
   const resolveFillFn = (sketch, config, scoped) => {
