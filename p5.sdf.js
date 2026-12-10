@@ -393,10 +393,87 @@ function sdf(p5, fn) {
   // fields can't be named dist, color or point without hiding p5's own functions
   const hookField = name => `sdf${name[0].toUpperCase()}${name.slice(1)}`;
 
+  // push() and pop() can only restore nodes, so a fill function is kept in
+  // config.colorFns and the scoped state holds its index as a recorded constant.
+  // It runs when the shape is added instead of when fill is called, so the point
+  // it sees includes every transform applied after the fill. A loop makes every
+  // scoped field a loop variable, so inside a body the index is no longer a
+  // recorded constant and the right function is picked at runtime instead
+  const NO_FILL_FN = -1;
+
+  const toRgba = (sketch, value) => {
+    const result = node(value);
+    return result.typeInfo().dimension === 3 ? sketch.vec4(result, 1.0) : result;
+  };
+
+  const resolveFillFn = (sketch, config, scoped) => {
+    const index = constantValue(config, scoped.colorFn);
+    if (index === NO_FILL_FN || config.colorFns.length === 0) {
+      return scoped;
+    }
+    const evaluate = ({ fn }) => toRgba(sketch, fn(scoped.point, config.hook.sdfPoint));
+
+    let rgba;
+    if (index !== undefined) {
+      rgba = evaluate(config.colorFns[index]);
+    } else {
+      // A function made inside a loop body can refer to the loop variable, which
+      // means nothing once the loop is over, so only functions made outside any
+      // loop are safe to pick between
+      if (config.colorFns.some(entry => !entry.topLevel)) {
+        throw new Error('A fill function made inside a loop can only be used inside that loop iteration');
+      }
+      rgba = config.colorFns.reduce(
+        (chosen, entry, i) => select(scoped.colorFn.equalTo(i), evaluate(entry), chosen),
+        scoped.color
+      );
+    }
+
+    const fillAmbient = sketch.vec3(rgba.x, rgba.y, rgba.z);
+    const fromFill = constantValue(config, scoped.ambientFromFill);
+    let ambient = scoped.ambient;
+    if (fromFill === 1) {
+      ambient = fillAmbient;
+    } else if (fromFill === undefined) {
+      ambient = select(scoped.ambientFromFill.equalTo(1), fillAmbient, scoped.ambient);
+    }
+    return { ...scoped, color: rgba, ambient };
+  };
+
+  const colorNode = (sketch, args) => {
+    // TODO: remove the fenced block once https://github.com/processing/p5.js/pull/9443
+    // is released and the p5 version is bumped, it makes color() accept strands nodes
+    // BEGIN color() with nodes workaround
+    // p5's color() reads numbers, so with a strands node it would produce NaN.
+    // Nodes are divided by the colorMode range to land in the 0 to 1 range
+    // that strands colors use
+    if (args.some(a => a?.isStrandsNode)) {
+      const { colorMode, colorMaxes } = sketch._renderer.states;
+      if (colorMode !== 'rgb') {
+        throw new Error('Colors built from values that change inside a loop only work in RGB color mode');
+      }
+      const maxes = colorMaxes[colorMode];
+      const channel = (value, i) => node(value).div(maxes[i]);
+      if (args.length <= 2) {
+        const gray = channel(args[0], 0);
+        return sketch.vec4(gray, gray, gray, args.length === 2 ? channel(args[1], 3) : 1.0);
+      }
+      return sketch.vec4(
+        channel(args[0], 0),
+        channel(args[1], 1),
+        channel(args[2], 2),
+        args.length === 4 ? channel(args[3], 3) : 1.0
+      );
+    }
+    // END color() with nodes workaround
+    return sketch.color(...args);
+  };
+
   // The weight is how much of the existing material survives, which lets every
   // boolean op share one material mix
   const addShape = (sketch, state, config, unscaledDist) => {
-    const { scoped, global } = state;
+    const { global } = state;
+    const scoped = resolveFillFn(sketch, config, state.scoped);
     const d = constantValue(config, scoped.distScale) === 1
       ? unscaledDist
       : unscaledDist.mult(scoped.distScale);
@@ -487,7 +564,7 @@ function sdf(p5, fn) {
   };
 
   const colorRgb = (sketch, args) => {
-    const c = sketch.color(...args);
+    const c = colorNode(sketch, args);
     return sketch.vec3(c.r, c.g, c.b);
   };
 
@@ -514,7 +591,13 @@ function sdf(p5, fn) {
     if (constantValue(config, inner.hasShape) === 0) {
       return { scoped: state.scoped, global: state.global };
     }
-    const groupAsShape = { distScale: constant(config, 1.0), op, opK };
+    const groupAsShape = {
+      distScale: constant(config, 1.0),
+      op,
+      opK,
+      colorFn: constant(config, NO_FILL_FN),
+      ambientFromFill: constant(config, 0),
+    };
     for (const field of MATERIAL_FIELDS) {
       groupAsShape[field] = inner[field];
     }
@@ -534,6 +617,7 @@ function sdf(p5, fn) {
         instanceRef,
         computeMaterial: hook.sdfComputeMaterial,
         constants: new Map(),
+        colorFns: [],
         usesSpecular: false,
       };
       const defaults = {};
@@ -548,6 +632,9 @@ function sdf(p5, fn) {
             distScale: constant(config, 1.0),
             op: constant(config, OP.union),
             opK: node(0.0),
+            colorFn: constant(config, NO_FILL_FN),
+            ambientFromFill: constant(config, 0),
+            topLevel: constant(config, 1),
             ...defaults,
           },
           global: {
@@ -676,14 +763,29 @@ function sdf(p5, fn) {
       // MATERIALS
       ////////////////////////
       fill(state, config, ...args) {
-        const c = this.color(...args);
+        if (typeof args[0] === 'function') {
+          config.colorFns.push({
+            fn: args[0],
+            topLevel: constantValue(config, state.scoped.topLevel) === 1,
+          });
+          return withScoped(state, {
+            colorFn: constant(config, config.colorFns.length - 1),
+            ambientFromFill: constant(config, 1),
+          });
+        }
+        const c = colorNode(this, args);
         return withScoped(state, {
           color: c,
           ambient: this.vec3(c.r, c.g, c.b),
+          colorFn: constant(config, NO_FILL_FN),
+          ambientFromFill: constant(config, 0),
         });
       },
       ambientMaterial(state, config, ...args) {
-        return withScoped(state, { ambient: colorRgb(this, args) });
+        return withScoped(state, {
+          ambient: colorRgb(this, args),
+          ambientFromFill: constant(config, 0),
+        });
       },
       specularMaterial(state, config, ...args) {
         config.usesSpecular = true;

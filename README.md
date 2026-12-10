@@ -9,13 +9,13 @@ This library tries to make it as easy as possible to use these techniques inside
 Add it via a script tag:
 
 ```html
-<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/p5.sdf@0.0.4/p5.sdf.js"></script>
+<script type="text/javascript" src="https://cdn.jsdelivr.net/npm/p5.sdf@0.0.5/p5.sdf.js"></script>
 ```
 
 Or for OpenProcessing, you can add it directly via CDN:
 
 ```
-https://cdn.jsdelivr.net/npm/p5.sdf@0.0.4/p5.sdf.js
+https://cdn.jsdelivr.net/npm/p5.sdf@0.0.5/p5.sdf.js
 ```
 
 Or fork this project on the p5.js web editor: https://editor.p5js.org/davepagurek/sketches/BHmhdypVb
@@ -1262,6 +1262,8 @@ p5 material modifiers work here too! (Notable exception is `texture()`. I still 
 
 #### fill
 
+Like in p5, you can call `fill()` and pass in a color (in components, or as a hex code), and it will change the color of the next shape you draw.
+
 <!-- p5.sdf example: fill -->
 ```
 fill(gray)
@@ -1304,6 +1306,92 @@ function draw() {
 </tr>
 </table>
 <!-- /p5.sdf example: fill -->
+
+Unique to p5.sdf, you can also pass in a *function* that takes in a position (a `vec3`) and returns a color. This lets you change the color over space, for making stuff like gradients.
+
+<!-- p5.sdf example: fill.position -->
+<table>
+<tr>
+<td>
+
+```js
+let shape
+
+function setup() {
+  createCanvas(200, 200, WEBGL)
+  shape = buildSDF(() => {
+    smoothUnion(30)
+
+    push()
+    translate(-30, 0, 0)
+    fill(p => lerpColor(color(255, 80, 80), color(80, 80, 255), p.y / 100 + 0.5))
+    sphere(50)
+    pop()
+
+    push()
+    translate(45, 0, 0)
+    rotateZ(PI / 4)
+    fill(p => vec3(0.5 + 0.5 * sin(p.x * 0.3)))
+    box(45)
+    pop()
+  })
+}
+
+function draw() {
+  background(30)
+  orbitControl()
+  ambientLight(70)
+  directionalLight(200, 200, 200, 0.3, 0.6, -1)
+  shape.draw()
+}
+```
+
+</td>
+<td>
+
+<img src="readme/images/materials/fill.position.png" width="200" alt="fill.position example">
+
+</td>
+</tr>
+</table>
+<!-- /p5.sdf example: fill.position -->
+
+Another thing you can do is pass the position into `noise`:
+
+<!-- p5.sdf example: fill.noise -->
+<table>
+<tr>
+<td>
+
+```js
+let shape
+
+function setup() {
+  createCanvas(200, 200, WEBGL)
+  shape = buildSDF(() => {
+    fill(p => lerpColor(color(30, 60, 160), color(255, 200, 120), noise(p * 0.04)))
+    sphere(70)
+  })
+}
+
+function draw() {
+  background(30)
+  orbitControl()
+  ambientLight(70)
+  directionalLight(200, 200, 200, 0.3, 0.6, -1)
+  shape.draw()
+}
+```
+
+</td>
+<td>
+
+<img src="readme/images/materials/fill.noise.png" width="200" alt="fill.noise example">
+
+</td>
+</tr>
+</table>
+<!-- /p5.sdf example: fill.noise -->
 
 #### ambientMaterial
 
