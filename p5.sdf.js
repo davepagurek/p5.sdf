@@ -401,19 +401,32 @@ function sdf(p5, fn) {
   // recorded constant and the right function is picked at runtime instead
   const NO_FILL_FN = -1;
 
+  // Numbers and vec3s are read in the colorMode range like fill(255) is. A
+  // vec4 is a finished color, which is what color() and lerpColor() give in
+  // strands, and those are already in the 0 to 1 range
+  const rgbRanges = sketch => {
+    const { colorMode, colorMaxes } = sketch._renderer.states;
+    if (colorMode !== 'rgb') {
+      throw new Error('Colors built from shader values only work in RGB color mode');
+    }
+    return colorMaxes[colorMode];
+  };
+
   const toRgba = (sketch, value) => {
     const result = node(value);
     const { dimension } = result.typeInfo();
+    if (dimension === 4) {
+      return result;
+    }
+    const maxes = rgbRanges(sketch);
     if (dimension === 1) {
-      return sketch.vec4(result, result, result, 1.0);
+      const gray = result.div(maxes[0]);
+      return sketch.vec4(gray, gray, gray, 1.0);
     }
     if (dimension === 3) {
-      return sketch.vec4(result, 1.0);
+      return sketch.vec4(result.x.div(maxes[0]), result.y.div(maxes[1]), result.z.div(maxes[2]), 1.0);
     }
-    if (dimension !== 4) {
-      throw new Error('A fill function must return a gray number, a vec3 or a vec4');
-    }
-    return result;
+    throw new Error('A color made from a shader value must be a number, a vec3 or a vec4');
   };
 
   const resolveFillFn = (sketch, config, scoped) => {
@@ -451,6 +464,9 @@ function sdf(p5, fn) {
   };
 
   const colorNode = (sketch, args) => {
+    if (args.length === 1 && args[0]?.isStrandsNode) {
+      return toRgba(sketch, args[0]);
+    }
     // TODO: remove the fenced block once https://github.com/processing/p5.js/pull/9443
     // is released and the p5 version is bumped, it makes color() accept strands nodes
     // BEGIN color() with nodes workaround
@@ -458,15 +474,11 @@ function sdf(p5, fn) {
     // Nodes are divided by the colorMode range to land in the 0 to 1 range
     // that strands colors use
     if (args.some(a => a?.isStrandsNode)) {
-      const { colorMode, colorMaxes } = sketch._renderer.states;
-      if (colorMode !== 'rgb') {
-        throw new Error('Colors built from values that change inside a loop only work in RGB color mode');
-      }
-      const maxes = colorMaxes[colorMode];
+      const maxes = rgbRanges(sketch);
       const channel = (value, i) => node(value).div(maxes[i]);
-      if (args.length <= 2) {
+      if (args.length === 2) {
         const gray = channel(args[0], 0);
-        return sketch.vec4(gray, gray, gray, args.length === 2 ? channel(args[1], 3) : 1.0);
+        return sketch.vec4(gray, gray, gray, channel(args[1], 3));
       }
       return sketch.vec4(
         channel(args[0], 0),

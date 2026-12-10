@@ -3,7 +3,11 @@ let shape
 function setup() {
   createCanvas(200, 200, WEBGL)
   shape = buildSDF(() => {
-    fill(p => lerpColor(color(30, 60, 160), color(255, 200, 120), noise(p * 0.04)))
+    fill(p => lerpColor(
+      color(30, 60, 160),
+      color(255, 200, 120),
+      noise(p * 0.04)
+    ))
     sphere(70)
   })
 }
